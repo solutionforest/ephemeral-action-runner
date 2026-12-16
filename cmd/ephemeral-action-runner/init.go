@@ -67,7 +67,11 @@ var initDockerSandboxesStartDaemon = func(ctx context.Context, binary string) er
 }
 
 var initDockerSandboxesDiagnose = func(ctx context.Context, binary string) (dockersandboxes.HostReadiness, error) {
-	return dockersandboxes.New(binary).VerifyHostReadiness(ctx)
+	adapter := dockersandboxes.New(binary)
+	if _, err := adapter.ClientVersion(ctx); err != nil {
+		return dockersandboxes.HostReadiness{}, err
+	}
+	return adapter.VerifyHostReadiness(ctx)
 }
 
 var initDockerSandboxesReadiness = prepareInitDockerSandboxesReadiness
@@ -1471,7 +1475,7 @@ func detectInitProviderPrerequisites(ctx context.Context, hostPlatform sandboxpr
 			result.DockerSandboxesStatus = fmt.Sprintf("READY — Docker and sbx diagnostics passed (%d pass, %d warn, %d fail, %d skip)", readiness.ChecksPassed, readiness.ChecksWarned, readiness.ChecksFailed, readiness.ChecksSkipped)
 		} else {
 			result.DockerSandboxesStatus = fmt.Sprintf("UNAVAILABLE — sbx readiness failed: %v", err)
-			if !strings.Contains(err.Error(), "sbx diagnose --format json") {
+			if !strings.Contains(err.Error(), "sbx diagnose --format json") && !strings.Contains(err.Error(), "sbx version --json") {
 				result.DockerSandboxesStatus += ". Run 'sbx diagnose --format json' and review the hints for each failed check."
 			}
 		}

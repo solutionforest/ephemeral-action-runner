@@ -283,7 +283,7 @@ func TestRunPreflightAcceptsDiagnosticWarningsAndSkips(t *testing.T) {
 
 func TestRunPreflightAcceptsDiagnosticsWithoutPresentationText(t *testing.T) {
 	record, outputs := validPreflightFixture(t)
-	outputs["diagnose\x00--format\x00json"] = []byte(`{"version":"1.0","checks":[{"name":"daemon","status":"pass"},{"name":"update","status":"warn"}],"summary":{"pass":1,"warn":1,"fail":0,"skip":0}}`)
+	outputs["diagnose\x00--format\x00json"] = []byte(`{"version":"1.2","checks":[{"id":"daemon","name":"Daemon","status":"pass"},{"id":"binary-version","name":"Binary version","status":"warn"}],"summary":{"pass":1,"warn":1,"fail":0,"skip":0}}`)
 	required, _ := requiredHostFreeBytes(record, 500<<30)
 	result := RunPreflight(context.Background(), record, PreflightOptions{
 		ProjectRoot:        t.TempDir(),
