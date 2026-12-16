@@ -3,6 +3,7 @@ package dockersandboxes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -124,16 +125,31 @@ func TestTemplateAliasesRejectConflictingImageMetadata(t *testing.T) {
 }
 
 func TestCreatePinsPublishedShellKit(t *testing.T) {
+	t.Run("v0.51.0", func(t *testing.T) {
+		testCreatePinsPublishedShellKit(t, healthyDiagnoseJSON, `{"client":{"version":"v0.51.0"}}`)
+	})
+	t.Run("v0.56.0", func(t *testing.T) {
+		const diagnostics = `{"version":"1.1","checks":[{"id":"daemon","name":"Daemon","status":"pass","message":"running","detail":"","hint":""}],"summary":{"pass":1,"warn":0,"fail":0,"skip":0}}`
+		const version = `{
+			"client":{"version":"v0.56.0","revision":"2b95432640d336c41dba1c8fe465a6d10d05468d","build_id":"48145090917.1"},
+			"server":{"state":"running","version":"v0.56.0","revision":"2b95432640d336c41dba1c8fe465a6d10d05468d","build_id":"48145090917.1","api_version":"0.61.0"}
+		}`
+		testCreatePinsPublishedShellKit(t, diagnostics, version)
+	})
+}
+
+func testCreatePinsPublishedShellKit(t *testing.T, diagnostics, version string) {
+	t.Helper()
 	fixture, err := os.ReadFile("testdata/sbx-v0.51.0-shell-inspect.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	inspection := strings.Replace(string(fixture), `"/var/lib/epar/staging/job-1"`, strconv.Quote(testWorkspace), 1)
 	p, done := scriptedProvider(t,
-		commandStep{args: []string{"diagnose", "--format", "json"}, result: provider.ExecResult{Stdout: healthyDiagnoseJSON}},
+		commandStep{args: []string{"diagnose", "--format", "json"}, result: provider.ExecResult{Stdout: diagnostics}},
 		commandStep{args: []string{"template", "ls", "--json"}, result: provider.ExecResult{Stdout: templateListJSON}},
 		commandStep{args: []string{"ls", "--json"}, result: provider.ExecResult{Stdout: `[]`}},
-		commandStep{args: []string{"version"}, result: provider.ExecResult{Stdout: "sbx version v0.51.0 7d55286de0c775148b985ed349f760f1eba06203\n"}},
+		commandStep{args: []string{"version", "--json"}, result: provider.ExecResult{Stdout: version}},
 		commandStep{args: []string{"create", "--name", testName, "--cpus", "4", "--memory", "8g", "--template", testTemplate, verifiedShellKit, testWorkspace}, environment: map[string]string{}},
 		commandStep{args: []string{"ls", "--json"}, result: provider.ExecResult{Stdout: readyListJSON}},
 		commandStep{args: []string{"ports", testName, "--json"}, result: provider.ExecResult{Stdout: emptyPortsJSON}},
@@ -148,25 +164,53 @@ func TestCreatePinsPublishedShellKit(t *testing.T) {
 	done()
 }
 
+func TestShellCreateSelectorUsesOnlyClientVersion(t *testing.T) {
+	for _, test := range []struct{ report, want string }{
+		{`{"client":{"version":"v0.50.9"},"server":{"version":"v0.56.0"}}`, "shell"},
+		{`{"server":{"version":"v0.39.0"},"client":{"build_id":{"run":123},"version":"0.51.0-rc.1+ci","revision":"future"},"extra":true}`, verifiedShellKit},
+	} {
+		p, done := scriptedProvider(t, commandStep{args: []string{"version", "--json"}, result: provider.ExecResult{Stdout: test.report}})
+		if selector, err := p.shellCreateSelector(context.Background()); err != nil || selector != test.want {
+			t.Fatalf("selector for %s = %q, %v, want %q", test.report, selector, err, test.want)
+		}
+		done()
+	}
+}
+
 func TestCreateRejectsUnknownShellModeBeforeAllocation(t *testing.T) {
+	for _, output := range []string{
+		"sbx version v0.56.0",
+		`{"client":`, `{"version":"v0.56.0","server":{"version":"v0.56.0"}}`,
+		`{"client":{"version":null}}`, `{"client":{"version":56}}`,
+		`{"client":{"version":"v0.51"}}`, `{"client":{"version":"v0.56.0 extra"}}`,
+		`{"client":{"version":"v0.51.0","version":"v0.49.1"}}`,
+		`{"client":{"version":"v0.51.0"},"client":{"version":"v0.49.1"}}`,
+		preKitVersionJSON + `{}`,
+	} {
+		p, done := scriptedProvider(t,
+			commandStep{args: []string{"diagnose", "--format", "json"}, result: provider.ExecResult{Stdout: healthyDiagnoseJSON}},
+			commandStep{args: []string{"template", "ls", "--json"}, result: provider.ExecResult{Stdout: templateListJSON}},
+			commandStep{args: []string{"ls", "--json"}, result: provider.ExecResult{Stdout: `[]`}},
+			commandStep{args: []string{"version", "--json"}, result: provider.ExecResult{Stdout: output}},
+		)
+		if _, err := p.Create(context.Background(), validCreateRequest()); err == nil || !strings.Contains(err.Error(), "cannot select Docker Sandboxes shell") {
+			t.Fatalf("Create() with %q returned %v, want version error before allocation", output, err)
+		}
+		done()
+	}
+}
+
+func TestCreateRequiresJSONVersionSupport(t *testing.T) {
+	exitOne := sandboxCLIExitFailure(t, "1")
 	p, done := scriptedProvider(t,
 		commandStep{args: []string{"diagnose", "--format", "json"}, result: provider.ExecResult{Stdout: healthyDiagnoseJSON}},
 		commandStep{args: []string{"template", "ls", "--json"}, result: provider.ExecResult{Stdout: templateListJSON}},
 		commandStep{args: []string{"ls", "--json"}, result: provider.ExecResult{Stdout: `[]`}},
-		commandStep{args: []string{"version"}, result: provider.ExecResult{Stdout: "sbx version unknown"}},
+		commandStep{args: []string{"version", "--json"}, result: provider.ExecResult{Stderr: "Error: unknown flag: --json"}, err: exitOne},
 	)
-	if _, err := p.Create(context.Background(), validCreateRequest()); err == nil || !strings.Contains(err.Error(), "cannot select Docker Sandboxes shell") {
-		t.Fatalf("Create() error = %v, want version error before allocation", err)
-	}
-	done()
-}
-
-func TestShellCreateSelectorReadsLegacyClientVersion(t *testing.T) {
-	const output = "Client Version:  v0.31.3 8f15ed5dfabbdc512da2bbec59ff723da9390f64\r\n" +
-		"Server Version:  v0.31.3 8f15ed5dfabbdc512da2bbec59ff723da9390f64\r\n"
-	p, done := scriptedProvider(t, commandStep{args: []string{"version"}, result: provider.ExecResult{Stdout: output}})
-	if selector, err := p.shellCreateSelector(context.Background()); err != nil || selector != "shell" {
-		t.Fatalf("shellCreateSelector() = %q, %v, want legacy shell", selector, err)
+	_, err := p.Create(context.Background(), validCreateRequest())
+	if !errors.Is(err, exitOne) || !strings.Contains(err.Error(), "sbx version --json") || !strings.Contains(err.Error(), "upgrade sbx") {
+		t.Fatalf("expected version command failure and upgrade guidance, got %v", err)
 	}
 	done()
 }

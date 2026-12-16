@@ -3,8 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+// Accept new minor revisions only when all check and summary validation below passes.
+var diagnosticSchemaVersion = regexp.MustCompile(`^1\.(0|[1-9][0-9]*)$`)
 
 type DiagnosticSummary struct {
 	Passed   int
@@ -29,8 +33,8 @@ func ParseDiagnostics(data []byte) (DiagnosticSummary, error) {
 		return DiagnosticSummary{}, fmt.Errorf("docker sandboxes diagnostics returned an unsupported json schema")
 	}
 	var version string
-	if json.Unmarshal(report["version"], &version) != nil || version != "1.0" {
-		return DiagnosticSummary{}, fmt.Errorf("docker sandboxes diagnostics returned an unsupported schema version")
+	if json.Unmarshal(report["version"], &version) != nil || !diagnosticSchemaVersion.MatchString(version) {
+		return DiagnosticSummary{}, fmt.Errorf("docker sandboxes diagnostics returned an unsupported schema version (expected 1.x)")
 	}
 	var checks []map[string]json.RawMessage
 	if json.Unmarshal(report["checks"], &checks) != nil || len(checks) == 0 {

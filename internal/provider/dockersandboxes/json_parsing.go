@@ -11,6 +11,7 @@ import (
 
 	"github.com/solutionforest/ephemeral-action-runner/internal/provider"
 	sandboxcli "github.com/solutionforest/ephemeral-action-runner/internal/provider/dockersandboxes/cli"
+	"golang.org/x/mod/semver"
 )
 
 type cachedTemplate struct {
@@ -188,6 +189,22 @@ func inventoryWorkspaces(record map[string]json.RawMessage) ([]string, error) {
 		seen[value] = struct{}{}
 	}
 	return values, nil
+}
+
+// Only the client selects the shell kit. Build metadata and the daemon's
+// version and availability are independent of the CLI's creation syntax.
+func parseClientVersion(data []byte) (string, error) {
+	var report, client map[string]json.RawMessage
+	if rejectDuplicateJSONKeys(data) != nil || json.Unmarshal(data, &report) != nil || json.Unmarshal(report["client"], &client) != nil {
+		return "", fmt.Errorf("invalid 'sbx version --json' report, expected client.version")
+	}
+	raw, err := requiredJSONString(client, "version")
+	version := "v" + strings.TrimPrefix(raw, "v")
+	// x/mod/semver also accepts abbreviated versions such as v0 and v0.51.
+	if err != nil || !semver.IsValid(version) || strings.Count(version, ".") < 2 {
+		return "", fmt.Errorf("missing or invalid client.version in 'sbx version --json'")
+	}
+	return version, nil
 }
 
 func parseDaemonStatus(data []byte) (state string, healthy bool, err error) {

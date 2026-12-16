@@ -45,7 +45,6 @@ const sandboxContainerFailureSignature = "failed to run sandbox container"
 const verifiedShellKit = "docker.io/sbx/shell@sha256:32c458ddd69a0a6ad67c9f08d436d9814f3a8cb374b84c2a6acf4aa4f1630688"
 
 var assembledShellTemplatePattern = regexp.MustCompile(`^(docker\.io/library/)?sandbox-kit-assembled:[a-f0-9]{16}$`)
-var sbxClientVersionPattern = regexp.MustCompile(`^(?:sbx version:?|Client Version:) +(v?[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*)(?: +[a-f0-9]{7,64})?$`)
 
 const sandboxContainerFailureRemediation = "The shared Docker Sandboxes daemon may expose host SSH-agent forwarding; this generic container-start failure does not prove its cause. EPAR removes SSH-agent variables when its commands start a stopped daemon, but sbx v0.42+ also has persistent SSH forwarding settings. Inspect `sbx settings get ssh.agentForwardingEnabled`; if enabled, coordinate with other local sbx users before running `sbx settings set ssh.agentForwardingEnabled false` and restarting the daemon. EPAR does not change shared settings automatically. In recoveryMode=exclusive-auto, the pool may make one bounded stop-wait-start recovery attempt for this create-stage signature; recoveryMode=observe never mutates the daemon. Coordinate with every process using that daemon before an interruption, then run `sbx daemon stop` followed by `env -u SSH_AUTH_SOCK -u SSH_AUTH_SOCK_GATEWAY -u SSH_AGENT_PID sbx daemon start --detach` and retry. If creation still fails, inspect the sbx daemon logs and template entrypoint instead of repeating daemon restarts."
 
@@ -659,25 +658,28 @@ func (p *Provider) Create(ctx context.Context, request provider.CreateRequest) (
 	return provider.Instance{}, provider.NewUncertainCreateFailure("create Docker Sandboxes instance", fmt.Errorf("docker sandbox was not present in inventory after create"))
 }
 
-func (p *Provider) shellCreateSelector(ctx context.Context) (string, error) {
+// ClientVersion reads the CLI version required for setup and shell selection.
+func (p *Provider) ClientVersion(ctx context.Context) (string, error) {
 	result, err := p.run(ctx, commandRequest{
-		args:        []string{"version"},
-		operation:   "read Docker Sandboxes CLI version for shell selection",
+		args:        []string{"version", "--json"},
+		operation:   "sbx version --json",
 		outputLimit: diagnosticOutputLimit,
 		timeout:     providerReadbackTimeout,
 	})
 	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return "", fmt.Errorf("%w. If this command is unsupported, upgrade sbx to v0.42.0 or later", err)
+		}
 		return "", err
 	}
-	// Older releases can print the client and daemon versions on separate lines.
-	clientLine, _, _ := strings.Cut(strings.TrimSpace(result.Stdout), "\n")
-	match := sbxClientVersionPattern.FindStringSubmatch(strings.TrimSpace(clientLine))
-	if match == nil {
-		return "", fmt.Errorf("cannot select Docker Sandboxes shell: unrecognized 'sbx version' output")
-	}
-	version := "v" + strings.TrimPrefix(match[1], "v")
-	if !semver.IsValid(version) {
-		return "", fmt.Errorf("cannot select Docker Sandboxes shell: invalid version from 'sbx version'")
+	return parseClientVersion([]byte(result.Stdout))
+}
+
+func (p *Provider) shellCreateSelector(ctx context.Context) (string, error) {
+	version, err := p.ClientVersion(ctx)
+	if err != nil {
+		return "", fmt.Errorf("cannot select Docker Sandboxes shell: %w", err)
 	}
 	// Starting with v0.51 the shell shortcut follows a mutable published kit.
 	// Pass the verified digest directly so sbx never resolves shell:latest.
