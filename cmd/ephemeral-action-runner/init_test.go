@@ -1555,6 +1555,31 @@ func TestPrepareDockerSandboxesReadinessReportsStartAndDiagnosticFailures(t *tes
 	}
 }
 
+func TestDockerSandboxesPrerequisitesRequireJSONVersion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test helper uses a POSIX shell script")
+	}
+	dir := t.TempDir()
+	t.Setenv("EPAR_STATE_HOME", dir)
+	t.Setenv("PATH", dir)
+	const script = `#!/bin/sh
+case "$*" in
+  "daemon start --detach") exit 0 ;;
+  "version --json") echo 'Error: unknown flag: --json' >&2; exit 1 ;;
+  "version") echo 'sbx version: v0.39.0' ;;
+  "diagnose --format json") echo '{"version":"1.0","checks":[{"name":"daemon","status":"pass"}],"summary":{"pass":1,"warn":0,"fail":0,"skip":0}}' ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "sbx"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := detectInitProviderPrerequisites(context.Background(), sandboxpromotion.WindowsAMD64, true)
+	if got.DockerSandboxesAvailable || !strings.Contains(got.DockerSandboxesStatus, "upgrade sbx") || strings.Contains(got.DockerSandboxesStatus, "sbx diagnose") {
+		t.Fatalf("expected upgrade guidance for an incompatible CLI, got %s", got.DockerSandboxesStatus)
+	}
+}
+
 func TestDockerSandboxesPrerequisitesIgnoreStorageCapacity(t *testing.T) {
 	stubNoWSL2(t)
 	oldReadiness := initDockerSandboxesReadiness

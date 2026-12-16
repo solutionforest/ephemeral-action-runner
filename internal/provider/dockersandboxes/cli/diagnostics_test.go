@@ -9,8 +9,13 @@ import (
 
 func TestParseDiagnosticsAcceptsOptionalTextAndValidatesResults(t *testing.T) {
 	minimal := `{"version":"1.0","checks":[{"name":"daemon","status":"PASS"},{"name":"update","status":"warn"},{"name":"optional","status":"skip"},{"name":"runtime","status":"fail"}],"summary":{"pass":1,"warn":1,"fail":1,"skip":1}}`
+	withIDs := `{"version":"1.1","checks":[{"id":"daemon","name":"daemon","status":"PASS"},{"id":"binary-version","name":"update","status":"warn"},{"id":"zfs-offset-sync","name":"optional","status":"skip"},{"id":"runtime","name":"runtime","status":"fail"}],"summary":{"pass":1,"warn":1,"fail":1,"skip":1}}`
+	futureMinor := strings.Replace(withIDs, `"1.1"`, `"1.2"`, 1)
 	for _, fixture := range []string{
 		minimal,
+		withIDs,
+		futureMinor,
+		strings.Replace(withIDs, `"1.1"`, `"1.10"`, 1),
 		strings.Replace(minimal, `"name":"daemon"`, `"name":"daemon","message":"healthy","detail":null,"hint":"","extra":true`, 1),
 		strings.Replace(minimal, `"summary":{`, `"metadata":{"source":"sbx"},"summary":{"metadata":{"source":"sbx"},"description":"ok",`, 1),
 	} {
@@ -20,7 +25,12 @@ func TestParseDiagnosticsAcceptsOptionalTextAndValidatesResults(t *testing.T) {
 		}
 	}
 	for name, fixture := range map[string]string{
-		"future version": strings.Replace(minimal, `"1.0"`, `"2.0"`, 1),
+		"future major":   strings.Replace(minimal, `"1.0"`, `"2.0"`, 1),
+		"missing minor":  strings.Replace(minimal, `"1.0"`, `"1."`, 1),
+		"invalid minor":  strings.Replace(minimal, `"1.0"`, `"1.2beta"`, 1),
+		"non-string":     strings.Replace(minimal, `"1.0"`, `1.2`, 1),
+		"1.2 drift":      strings.Replace(futureMinor, `"fail":1`, `"fail":0`, 1),
+		"1.2 unknown":    strings.Replace(futureMinor, `"PASS"`, `"healthy"`, 1),
 		"unknown status": strings.Replace(minimal, `"PASS"`, `"healthy"`, 1),
 		"missing status": strings.Replace(minimal, `,"status":"PASS"`, "", 1),
 		"blank name":     strings.Replace(minimal, `"daemon"`, `" "`, 1),

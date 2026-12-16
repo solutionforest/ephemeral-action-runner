@@ -146,7 +146,13 @@ The `best-effort` and `required` modes remain available as explicit configuratio
 
 The wizard marks Docker Sandboxes unavailable, or `sbx diagnose --format json` reports failures. Before sbx v0.48, use `sbx diagnose --output json` instead.
 
-This upgrade targets sbx v0.53.0, which includes the upstream fix for affected native Windows installations described in [Docker issue #157](https://github.com/docker/sbx-releases/issues/157#issuecomment-6809608122). The current EPAR checkout has been validated only on the Windows amd64 test machine; live macOS and Linux validation with v0.53.0 remains pending.
+With sbx v0.56.0, older EPAR controllers can report `docker sandboxes diagnostics returned an unsupported schema version` or `unrecognized 'sbx version' output`. Update EPAR and rerun `./start` with your usual arguments. The wrapper rebuilds the controller to accept compatible `1.x` diagnostics reports and read the client version from JSON. You can keep your configuration and cached runner templates. If the schema error persists, check the top-level `version` in `sbx diagnose --format json`. A new major version requires an EPAR compatibility update.
+
+If setup or startup reports a version error, run `sbx version --json`. If the CLI rejects the command or flag, upgrade `sbx` to v0.42.0 or later and retry. The JSON must include a complete `client.version` such as `v0.56.0`. EPAR cannot use the server version or plain-text output to select the shell kit.
+
+Separate `storage catalog reconciliation` warnings about the Docker socket mean EPAR could not inspect resources on the host Docker backend. Check `docker context show` and `docker info` for the selected context. EPAR keeps unverified resources and continues past these warnings.
+
+Docker Sandboxes v0.53.0 includes the upstream fix for affected native Windows installations described in [Docker issue #157](https://github.com/docker/sbx-releases/issues/157#issuecomment-6809608122). See [Support Status](providers/docker-sandboxes.md#support-status) for version-specific validation.
 
 If upgrading to sbx v0.48 or later causes `docker sandbox template inventory parse failure: category=invalid_root_type`, update EPAR and rerun `./start`. Those sbx versions changed inventory JSON from wrapped objects to arrays. This error occurs while parsing the inventory and does not indicate image corruption; clearing the image cache or rebuilding Full is unnecessary for this failure.
 
